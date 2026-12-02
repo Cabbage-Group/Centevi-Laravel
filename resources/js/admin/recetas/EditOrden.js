@@ -19,7 +19,15 @@ import { fetchTiposAros } from '../../redux/features/tipos-aros/tiposArosSlice';
 import { fetchMarcas } from '../../redux/features/marcas/marcasSlice';
 import { fetchMarcasOnefit } from '../../redux/features/marcas-onefit/marcasOnefitSlice';
 import { fetchMarcasOnefitMed } from '../../redux/features/marcas-onefit-med/marcasOnefitMedSlice';
-import { actualizarAnticiposRecientes, fetchAnticiposDisponibles } from '../../redux/features/anticipos/anticiposSlice';
+import { actualizarAnticiposRecientes, fetchAnticiposDisponibles, fetchAnticiposOrden, guardarAnticipos } from '../../redux/features/anticipos/anticiposSlice';
+import { fetchInterfuerzaQuoteById } from '../../redux/features/interfuerza/interfuerzaQuotes/interfuerzaQuotesSlice';
+import { fetchPacienteByCodigoInterfuerza } from '../../redux/features/pacientes/pacientesSlice';
+import CotizacionInterfuerzaResumen from './components/CotizacionInterfuerzaResumen';
+
+const toMonto = (v) => {
+  const n = Number(String(v ?? '').replace(/,/g, ''));
+  return v === undefined || v === null || v === '' || Number.isNaN(n) ? 0 : n;
+};
 
 
 
@@ -100,6 +108,108 @@ const EditOrden = ({
   const esAro = tipoLente === 'aro';
   const esOneFit = tipoLente === 'onefit';
   const esOneFitMed = tipoLente === 'onefitmed';
+
+  // Re-consulta de cotización en Interfuerza
+  const [cotizacionInterfuerza, setCotizacionInterfuerza] = useState(null);
+  const [loadingCotizacion, setLoadingCotizacion] = useState(false);
+  const [anticiposCotizacion, setAnticiposCotizacion] = useState([]);
+  const [montosAnticipos, setMontosAnticipos] = useState({});
+  const [cotizacionRefrescada, setCotizacionRefrescada] = useState(false);
+
+  const handleMontoAnticipoChange = (idAnticipo, monto) => {
+    setMontosAnticipos((prev) => ({ ...prev, [idAnticipo]: monto }));
+  };
+
+  const handleConsultarCotizacion = async (nroCotizacion) => {
+    const nro = (nroCotizacion ?? '').trim();
+    if (!nro) {
+      Swal.fire({ icon: 'warning', title: 'Sin cotización', text: 'Ingrese un número de cotización.' });
+      return;
+    }
+
+    setLoadingCotizacion(true);
+    try {
+      const data = await dispatch(fetchInterfuerzaQuoteById(nro)).unwrap();
+      const quote = data?.interfuerza?.[0]?.Quote;
+      if (!quote) {
+        Swal.fire({ icon: 'warning', title: 'No encontrada', text: `No se encontró la cotización ${nro} en Interfuerza.` });
+        return;
+      }
+
+      // Paciente dueño de la cotización (para traer sus anticipos)
+      let pacienteId = selectedPaciente || pacienteOrden?.id_paciente;
+      if (quote.Cliente) {
+        try {
+          const res = await dispatch(fetchPacienteByCodigoInterfuerza(quote.Cliente)).unwrap();
+          pacienteId = res?.data?.[0]?.id_paciente || pacienteId;
+        } catch (e) { /* se usa el paciente de la orden */ }
+      }
+
+      const [aplicados, disponibles] = await Promise.all([
+        dispatch(fetchAnticiposOrden(orderId)).unwrap().catch(() => []),
+        pacienteId
+          ? dispatch(fetchAnticiposDisponibles(pacienteId)).unwrap().catch((error) => {
+            if (error?.limite_excedido) {
+              Swal.fire({ icon: 'warning', title: 'Límite excedido', text: error.message });
+            }
+            return [];
+          })
+          : Promise.resolve([]),
+      ]);
+
+      // Unir anticipos ya aplicados a esta orden con los disponibles (nuevos incluidos)
+      const mapa = new Map();
+      (Array.isArray(disponibles) ? disponibles : []).forEach((a) => mapa.set(a.id_anticipo, { ...a }));
+      (Array.isArray(aplicados) ? aplicados : []).forEach((a) => {
+        mapa.set(a.id_anticipo, { ...(mapa.get(a.id_anticipo) || {}), ...a });
+      });
+      const lista = Array.from(mapa.values()).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+
+      // Precarga de montos ya aplicados, recortados al nuevo total
+      const nuevoTotal = toMonto(quote.Total);
+      let restante = Math.round(nuevoTotal * 100);
+      const montos = {};
+      (Array.isArray(aplicados) ? aplicados : []).forEach((a) => {
+        const cents = Math.min(Math.round(toMonto(a.monto_aplicado) * 100), Math.round(toMonto(a.disponible) * 100), Math.max(restante, 0));
+        if (cents > 0) {
+          montos[a.id_anticipo] = cents / 100;
+          restante -= cents;
+        }
+      });
+
+      const aplicadosIds = new Set((Array.isArray(aplicados) ? aplicados : []).map((a) => a.id_anticipo));
+      const nuevos = lista.filter((a) => !aplicadosIds.has(a.id_anticipo) && toMonto(a.disponible) > 0);
+      const totalAnterior = toMonto(pacienteOrden?.cotizacion_total);
+
+      setCotizacionInterfuerza(data);
+      setAnticiposCotizacion(lista);
+      setMontosAnticipos(montos);
+      setCotizacionRefrescada(true);
+
+      const cambios = [];
+      if (Math.round(totalAnterior * 100) !== Math.round(nuevoTotal * 100)) {
+        cambios.push(`Total: <b>$${totalAnterior.toFixed(2)}</b> → <b>$${nuevoTotal.toFixed(2)}</b>`);
+      } else {
+        cambios.push(`Total sin cambios: <b>$${nuevoTotal.toFixed(2)}</b>`);
+      }
+      if (quote.Status && quote.Status !== pacienteOrden?.cotizacion_estado) {
+        cambios.push(`Estado: <b>${pacienteOrden?.cotizacion_estado || '-'}</b> → <b>${quote.Status}</b>`);
+      }
+      cambios.push(nuevos.length > 0
+        ? `Anticipos nuevos disponibles: <b>${nuevos.length}</b>`
+        : 'No hay anticipos nuevos.');
+
+      Swal.fire({
+        icon: 'info',
+        title: 'Cotización consultada',
+        html: `${cambios.join('<br/>')}<br/><br/>Revise los montos de anticipos y presione <b>Editar Receta</b> para guardar los cambios.`,
+      });
+    } catch (error) {
+      Swal.fire({ icon: 'error', title: 'Error', text: error?.message || 'No se pudo consultar la cotización en Interfuerza.' });
+    } finally {
+      setLoadingCotizacion(false);
+    }
+  };
 
 
   const {
@@ -548,6 +658,22 @@ const EditOrden = ({
 
     try {
       await dispatch(updateOrden({ id_orden: orderId, data: transformedValues })).unwrap();
+
+      if (cotizacionRefrescada) {
+        const aplicaciones = Object.entries(montosAnticipos)
+          .map(([id_anticipo, monto_aplicado]) => ({ id_anticipo: Number(id_anticipo), monto_aplicado: Number(monto_aplicado) }))
+          .filter((a) => a.monto_aplicado > 0);
+        try {
+          await dispatch(guardarAnticipos({ ordenId: orderId, aplicaciones })).unwrap();
+        } catch (errorAnticipos) {
+          await Swal.fire({
+            icon: 'warning',
+            title: 'Orden actualizada, pero los anticipos no se guardaron',
+            text: errorAnticipos?.message || 'Revise los anticipos e intente nuevamente.',
+          });
+        }
+      }
+
       Swal.fire({
         icon: 'success',
         title: 'pacienteOrden Actualizada',
@@ -633,6 +759,16 @@ const EditOrden = ({
                               return (
                                 <Form
                                 >
+                                  {(cotizacionRefrescada || loadingCotizacion) && (
+                                    <CotizacionInterfuerzaResumen
+                                      loading={loadingCotizacion}
+                                      cotizacion={cotizacionInterfuerza}
+                                      anticipos={anticiposCotizacion}
+                                      montosAnticipos={montosAnticipos}
+                                      onMontoAnticipoChange={handleMontoAnticipoChange}
+                                      loadingAnticipos={loadingCotizacion}
+                                    />
+                                  )}
                                   <div className="form-row" style={{ marginBottom: "2rem" }}>
                                     <div
                                       className="col-md-4"
@@ -699,6 +835,13 @@ const EditOrden = ({
                                         component="div"
                                         style={{ color: "red", fontSize: "12px" }}
                                       />
+                                      <Button
+                                        size="small"
+                                        loading={loadingCotizacion}
+                                        onClick={() => handleConsultarCotizacion(values.nro_cotizacion)}
+                                      >
+                                        Consultar nuevamente
+                                      </Button>
                                     </div>
 
                                     {tieneFactura && (
@@ -1858,6 +2001,7 @@ const EditOrden = ({
                                   <button
                                     className="btn btn-success mt-3"
                                     type="submit"
+                                    disabled={loadingCotizacion}
                                   >
                                     Editar Receta
                                   </button>

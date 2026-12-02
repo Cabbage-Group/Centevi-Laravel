@@ -136,6 +136,20 @@ export const fetchAnticiposDisponibles = createAsyncThunk(
   }
 );
 
+export const fetchAnticiposOrden = createAsyncThunk(
+  'anticipos/fetchAnticiposOrden',
+  async (ordenId, { rejectWithValue }) => {
+    try {
+      const response = await axios.get(`${API}/orden-anticipos/ordenes/${ordenId}/anticipos`);
+      return response.data?.data || [];
+    } catch (error) {
+      return rejectWithValue(
+        error.response?.data || { message: 'Error al cargar los anticipos de la orden' }
+      );
+    }
+  }
+);
+
 export const guardarAnticipos = createAsyncThunk(
   'anticipos/guardarAnticipos',
   async ({ ordenId, aplicaciones }, { rejectWithValue }) => {

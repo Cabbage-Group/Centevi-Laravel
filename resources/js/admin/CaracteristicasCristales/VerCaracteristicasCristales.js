@@ -41,6 +41,13 @@ import {
 import { createMarcasOnefitMed, deleteMarcasOnefitMed, fetchMarcasOnefitMed, updateMarcasOnefitMed } from "../../redux/features/marcas-onefit-med/marcasOnefitMedSlice";
 import { createMarcasOnefit, deleteMarcasOnefit, fetchMarcasOnefit, updateMarcasOnefit } from "../../redux/features/marcas-onefit/marcasOnefitSlice";
 
+const TIPOS_MARCA_OPTIONS = [
+  { value: "normal", label: "Marcas de Lente Normal" },
+  { value: "contacto", label: "Marcas de Lente de Contacto" },
+  { value: "onefit", label: "Marcas OneFit" },
+  { value: "onefitmed", label: "Marcas OneFit Med" },
+];
+
 const CristalesMaterialesTratamientos = () => {
   const dispatch = useDispatch();
   const [selectedTable, setSelectedTable] = useState("Cristales");
@@ -138,7 +145,8 @@ const CristalesMaterialesTratamientos = () => {
   const showModal = (record = null) => {
     console.log("record:", record);
     setEditingItem(record);
-    form.setFieldsValue(record || { codigo: "", nombre: "", lente_contacto: "" });
+    form.resetFields();
+    form.setFieldsValue(record || { codigo: "", nombre: "", tipo_marca: tipoMarca });
     setIsModalOpen(true);
   };
 
@@ -204,17 +212,26 @@ const CristalesMaterialesTratamientos = () => {
         }
 
         if (selectedTable === "Marcas") {
-          if (tipoMarca === "normal" || tipoMarca === "contacto") {
-            dispatch(createMarcas(values));
+          const { tipo_marca, ...datosMarca } = values;
+          const tipoSeleccionado = tipo_marca || tipoMarca;
+
+          if (tipoSeleccionado === "normal" || tipoSeleccionado === "contacto") {
+            dispatch(createMarcas({
+              ...datosMarca,
+              lente_contacto: tipoSeleccionado === "contacto" ? 1 : 0,
+            }));
           }
 
-          if (tipoMarca === "onefit") {
-            dispatch(createMarcasOnefit(values));
+          if (tipoSeleccionado === "onefit") {
+            dispatch(createMarcasOnefit(datosMarca));
           }
 
-          if (tipoMarca === "onefitmed") {
-            dispatch(createMarcasOnefitMed(values));
+          if (tipoSeleccionado === "onefitmed") {
+            dispatch(createMarcasOnefitMed(datosMarca));
           }
+
+          // Mostrar la lista del tipo en el que se creó la marca
+          if (tipoSeleccionado !== tipoMarca) setTipoMarca(tipoSeleccionado);
         }
 
         if (selectedTable === "TiposAros") {
@@ -423,24 +440,7 @@ const CristalesMaterialesTratamientos = () => {
             value={tipoMarca}
             onChange={setTipoMarca}
             style={{ width: 220 }}
-            options={[
-              {
-                value: "normal",
-                label: "Marcas de Lente Normal",
-              },
-              {
-                value: "contacto",
-                label: "Marcas de Lente de Contacto",
-              },
-              {
-                value: "onefit",
-                label: "Marcas OneFit",
-              },
-              {
-                value: "onefitmed",
-                label: "Marcas OneFit Med",
-              },
-            ]}
+            options={TIPOS_MARCA_OPTIONS}
           />
         )}
         <Input
@@ -487,6 +487,16 @@ const CristalesMaterialesTratamientos = () => {
               rules={[{ required: true, message: "Campo obligatorio" }]}
             >
               <Input />
+            </Form.Item>
+          )}
+
+          {selectedTable === "Marcas" && !editingItem && (
+            <Form.Item
+              name="tipo_marca"
+              label="Tipo de marca"
+              rules={[{ required: true, message: "Seleccione el tipo" }]}
+            >
+              <Select options={TIPOS_MARCA_OPTIONS} />
             </Form.Item>
           )}
 

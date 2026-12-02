@@ -457,6 +457,29 @@ class OrdenApiAnticipoController extends Controller
         ]);
     }
 
+    /**
+     * Anticipos aplicados actualmente a una orden, con el saldo que podría usar esta orden.
+     */
+    public function anticiposOrden(Ordenes $orden)
+    {
+        $aplicados = OrdenAnticipo::with('anticipo')
+            ->where('id_orden', $orden->id_orden)
+            ->get()
+            ->filter(fn($oa) => $oa->anticipo)
+            ->map(fn($oa) => [
+                'id_anticipo' => $oa->id_anticipo,
+                'referencia' => $oa->anticipo->referencia,
+                'fecha' => optional($oa->anticipo->fecha)->format('Y-m-d'),
+                'tipo' => $oa->anticipo->tipo,
+                'monto' => (float) $oa->anticipo->monto,
+                'monto_aplicado' => (float) $oa->monto_aplicado,
+                'disponible' => round((float) $oa->anticipo->disponible + (float) $oa->monto_aplicado, 2),
+            ])
+            ->values();
+
+        return response()->json(['data' => $aplicados]);
+    }
+
     public function guardarAnticipos(Request $request, Ordenes $orden, InterfuerzaService $interfuerza)
     {
         Log::info('INICIO guardarAnticipos', [
@@ -466,7 +489,7 @@ class OrdenApiAnticipoController extends Controller
         ]);
 
         $data = $request->validate([
-            'aplicaciones' => 'required|array',
+            'aplicaciones' => 'present|array',
             'aplicaciones.*.id_anticipo' => 'required|exists:anticipos,id_anticipo',
             'aplicaciones.*.monto_aplicado' => 'required|numeric|min:0',
         ]);
@@ -506,14 +529,14 @@ class OrdenApiAnticipoController extends Controller
         }
 
         $quote = $quoteData[0]['Quote'] ?? null;
-        $totalCotizacion = (float) ($quote['Total'] ?? 0);
+        $totalCotizacion = (float) str_replace(',', '', $quote['Total'] ?? 0);
 
         Log::info('Total cotización obtenido', [
             'quote' => $quote,
             'total_cotizacion' => $totalCotizacion,
         ]);
 
-        DB::transaction(function () use ($data, $orden, $totalCotizacion) {
+        DB::transaction(function () use ($data, $orden, $totalCotizacion, $quote) {
             $totalAplicado = 0;
 
             foreach ($data['aplicaciones'] as $item) {
@@ -607,6 +630,9 @@ class OrdenApiAnticipoController extends Controller
                 'pagado' => $pagado,
                 'saldo_por_cobrar' => max(round($totalCotizacion - $totalAplicado, 2), 0),
                 'cotizacion_total' => $totalCotizacion,
+                'cotizacion_estado' => $quote['Status'] ?? $orden->cotizacion_estado,
+                'cotizacion_fecha' => $quote['Date'] ?? $orden->cotizacion_fecha,
+                'cotizacion_subtotal' => isset($quote['SubTotal']) ? (float) str_replace(',', '', $quote['SubTotal']) : $orden->cotizacion_subtotal,
                 'cotizacion_total_inicial' => $orden->cotizacion_total_inicial ?? $orden->cotizacion_total ?? $totalCotizacion,
             ]);
 

@@ -9,7 +9,7 @@ import Swal from 'sweetalert2';
 import * as Yup from 'yup';
 import { Col, Input, Row, Select, Checkbox, Button, Alert, Spin } from 'antd';
 import TextArea from 'antd/es/input/TextArea';
-import ClientePacienteSelect, { esCliente, esPaciente, esSucursalConCotizacion, useSyncClientePaciente } from './ClientePacienteSelect';
+import ClientePacienteSelect, { esCliente, esPaciente, useSyncClientePaciente } from './ClientePacienteSelect';
 import { CloseCircleTwoTone, LoadingOutlined } from '@ant-design/icons';
 import { fetchUsuarios } from '../../redux/features/usuarios/usuariosSlice';
 import { EyeOutlined } from '@ant-design/icons';
@@ -425,7 +425,9 @@ const CreateOrden = () => {
   const handleSubmit = async (values) => {
     const totalCotizacion = Number(String(cotizacionInterfuerza?.interfuerza?.[0]?.Quote?.Total ?? '').replace(/,/g, '')) || 0;
     const montoAnticiposAplicado = Object.values(montosAnticipos).reduce((acc, m) => acc + (Number(m) || 0), 0);
-    if (totalCotizacion > 0 && montoAnticiposAplicado <= 0) {
+    const sucursalSeleccionada = sucursales.find((s) => String(s.id_sucursal) === String(values.id_sucursal));
+    const esCentilab = (sucursalSeleccionada?.nombre ?? '').toLowerCase().includes('centilab');
+    if (!esCentilab && totalCotizacion > 0 && montoAnticiposAplicado <= 0) {
       Swal.fire({
         icon: 'warning',
         title: 'Anticipo requerido',
@@ -451,10 +453,7 @@ const CreateOrden = () => {
         ...valoresSinPrefijo,
         nro_cotizacion: unirCotizacion(values.prefijo_cotizacion, values.nro_cotizacion),
         id_paciente: selectedPaciente,
-        // En sucursales sin cotización no se muestra "Cliente": el cliente es el mismo paciente
-        id_cliente: esSucursalConCotizacion(sucursales, values.id_sucursal)
-          ? (selectedCliente || selectedPaciente || null)
-          : (selectedPaciente || null),
+        id_cliente: selectedCliente || selectedPaciente || null,
 
         tipo_cristal_od: cristalPorOjo.od,
         tipo_cristal_oi: cristalPorOjo.oi,
@@ -639,15 +638,6 @@ const CreateOrden = () => {
                                   setLoadingAnticiposCotizacion(false);
                                   setMontosAnticipos({});
                                   dispatch(clearAnticiposDisponibles());
-                                  return;
-                                }
-
-                                const esSucursalConFactura = esSucursalConCotizacion(sucursales, values.id_sucursal);
-
-                                if (!esSucursalConFactura) {
-                                  setCotizacionInterfuerza(null);
-                                  setLoadingCotizacion(false);
-                                  setLoadingAnticiposCotizacion(false);
                                   return;
                                 }
 
@@ -943,7 +933,6 @@ const CreateOrden = () => {
                                       onClienteChange={(value) => handleClienteChange(value, setFieldValue)}
                                       onPacienteChange={(value) => handlePacienteChange(value, setFieldValue)}
                                       loading={cargando.pacientes}
-                                      mostrarCliente={esSucursalConCotizacion(sucursales, values.id_sucursal)}
                                     />
 
 

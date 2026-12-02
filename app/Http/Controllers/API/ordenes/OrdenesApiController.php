@@ -1359,6 +1359,7 @@ class OrdenesApiController extends Controller
       $data = $request->only([
         'id_paciente',
         'id_cliente',
+        'nro_cotizacion',
         'id_sucursal',
         'nro_factura',
         'elaborado_por',

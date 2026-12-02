@@ -739,6 +739,8 @@ Route::prefix('/api/orden-anticipos')->group(function () {
 
     Route::post('/by-paciente', [OrdenApiAnticipoController::class, 'resumenFinanciero']);
 
+    Route::get('/ordenes/{orden}/anticipos', [OrdenApiAnticipoController::class, 'anticiposOrden']);
+
     Route::post(
         '/ordenes/{orden}/guardarAnticipos',
         [OrdenApiAnticipoController::class, 'guardarAnticipos']

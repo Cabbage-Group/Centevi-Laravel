@@ -8,15 +8,6 @@ const TIPOS_PACIENTE = ['paciente', 'cliente/paciente'];
 export const esCliente = (opcion) => !!opcion && TIPOS_CLIENTE.includes(opcion.tipo_registro);
 export const esPaciente = (opcion) => !!opcion && TIPOS_PACIENTE.includes(opcion.tipo_registro);
 
-// Sucursales que trabajan con cotización de Interfuerza: solo ellas manejan cliente y paciente por separado
-const SUCURSALES_CON_COTIZACION = ['paitilla', 'villa lucre', 'san judas tadeo', 'dorado'];
-
-export const esSucursalConCotizacion = (sucursales = [], idSucursal) => {
-  const sucursal = sucursales.find((s) => Number(s.id_sucursal) === Number(idSucursal));
-  const nombre = sucursal?.nombre?.toLowerCase() ?? '';
-  return SUCURSALES_CON_COTIZACION.some((n) => nombre.includes(n));
-};
-
 /**
  * Sincroniza cliente y paciente:
  * - El primer campo que se mueve manda: mientras se siga cambiando ese campo, el otro lo copia.
