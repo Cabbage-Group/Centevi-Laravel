@@ -6,7 +6,7 @@ import { fetchSucursales } from '../../redux/features/sucursales/sucursalesSlice
 import { useParams, useNavigate, Link, useLocation } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import * as Yup from 'yup';
-import { Col, Input, Row, Select, Spin, Button } from 'antd';
+import { Col, Input, Row, Select, Spin, Button, Checkbox } from 'antd';
 import TextArea from 'antd/es/input/TextArea';
 import ClientePacienteSelect, { esCliente, esPaciente, useSyncClientePaciente } from './ClientePacienteSelect';
 import { CloseCircleTwoTone, LoadingOutlined } from '@ant-design/icons';
@@ -23,6 +23,7 @@ import { actualizarAnticiposRecientes, fetchAnticiposDisponibles, fetchAnticipos
 import { fetchInterfuerzaQuoteById } from '../../redux/features/interfuerza/interfuerzaQuotes/interfuerzaQuotesSlice';
 import { fetchPacienteByCodigoInterfuerza } from '../../redux/features/pacientes/pacientesSlice';
 import CotizacionInterfuerzaResumen from './components/CotizacionInterfuerzaResumen';
+import OrdenRelacionadaSelect from './components/OrdenRelacionadaSelect';
 
 const toMonto = (v) => {
   const n = Number(String(v ?? '').replace(/,/g, ''));
@@ -262,6 +263,8 @@ const EditOrden = ({
     nro_orden: '',
     nro_orden_id: '',
     nro_cotizacion: '',
+    es_cortesia: false,
+    id_orden_relacionada: null,
     id_paciente: '',
     id_sucursal: '',
     esfera_od: '',
@@ -396,7 +399,9 @@ const EditOrden = ({
         tipo_lente: pacienteOrden.tipo_lente || 'aro',
         nro_orden: pacienteOrden.nro_orden || '',
         nro_orden_id: pacienteOrden.nro_orden_id || '',
-        nro_cotizacion: pacienteOrden.nro_cotizacion || '',
+        nro_cotizacion: pacienteOrden.nro_cotizacion && String(pacienteOrden.nro_cotizacion) !== '0' ? String(pacienteOrden.nro_cotizacion) : '',
+        es_cortesia: Number(pacienteOrden.es_cortesia) === 1,
+        id_orden_relacionada: pacienteOrden.id_orden_relacionada || null,
         nro_factura: pacienteOrden.nro_factura || '',
         id_paciente: pacienteOrden.id_paciente || '',
         id_cliente: pacienteOrden.id_cliente || pacienteOrden.id_paciente || '',
@@ -441,6 +446,16 @@ const EditOrden = ({
     }
   }, [pacienteOrden]);
 
+  // Total vigente de la cotización: la consultada en esta edición, o la guardada si el nro. no cambió
+  const nroCotizacionOriginal = pacienteOrden?.nro_cotizacion && String(pacienteOrden.nro_cotizacion) !== '0' ? String(pacienteOrden.nro_cotizacion) : '';
+  const obtenerTotalCotizacion = (nro) => {
+    const nroLimpio = String(nro ?? '').trim();
+    if (!nroLimpio) return 0;
+    if (cotizacionRefrescada) return Number(String(cotizacionInterfuerza?.interfuerza?.[0]?.Quote?.Total ?? '').replace(/,/g, '')) || 0;
+    if (nroLimpio === nroCotizacionOriginal) return Number(pacienteOrden?.cotizacion_total) || 0;
+    return null; // cotización cambiada y no consultada
+  };
+
   const validationSchema = Yup.object().shape({
     id_paciente: Yup.number().nullable()
       .integer("Debe ser un número entero")
@@ -461,8 +476,16 @@ const EditOrden = ({
     doctor: Yup.string()
       .nullable()
       .required("Seleccione un doctor"),
-    nro_cotizacion: Yup.string()
-      .required("Coloque un número de cotización"),
+    es_cortesia: Yup.boolean(),
+    id_orden_relacionada: Yup.number().nullable().integer("Orden inválida"),
+    nro_cotizacion: Yup.string().nullable().when('es_cortesia', {
+      is: true,
+      then: (schema) => schema.notRequired()
+        .test('cortesia-cargando', 'Espere a que cargue la cotización', () => !loadingCotizacion)
+        .test('cortesia-consultar', 'Consulte la cotización para validar su monto', (value) => !(value ?? '').trim() || obtenerTotalCotizacion(value) !== null)
+        .test('cortesia-monto-cero', 'Una orden de cortesía solo admite una cotización con monto 0.00', (value) => !(value ?? '').trim() || !(obtenerTotalCotizacion(value) > 0)),
+      otherwise: (schema) => schema.required("Coloque un número de cotización"),
+    }),
     nro_factura: Yup.string().when('tieneFactura', {
       is: (val) => val === true || val === 1,
       then: (schema) => schema.required("Coloque un número de factura"),
@@ -613,6 +636,17 @@ const EditOrden = ({
   }, []);
 
   const handleSubmit = async (values) => {
+    const totalCotizacionValidar = obtenerTotalCotizacion(values.nro_cotizacion);
+    if (values.es_cortesia && String(values.nro_cotizacion ?? '').trim() && (totalCotizacionValidar === null || totalCotizacionValidar > 0)) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Cotización no válida para cortesía',
+        text: totalCotizacionValidar === null
+          ? 'Consulte la cotización para validar que su monto sea 0.00.'
+          : 'Una orden de cortesía solo puede tener una cotización con monto 0.00.',
+      });
+      return;
+    }
     const cristalPorOjo = extraerPorOjo(serviciosRealizados);
     const materialPorOjo = extraerPorOjo(materialesSeleccionados);
     const tratamientoPorOjo = extraerPorOjo(tratamientosFiltros);
@@ -620,6 +654,10 @@ const EditOrden = ({
       ...values,
       id_paciente: selectedPaciente,
       id_cliente: selectedCliente || null,
+      nro_cotizacion: String(values.nro_cotizacion ?? '').trim(),
+      es_cortesia: values.es_cortesia ? 1 : 0,
+      id_orden_relacionada: values.es_cortesia ? (values.id_orden_relacionada || null) : null,
+      cotizacion_total_validar: totalCotizacionValidar ?? undefined,
 
       tipo_cristal_od: cristalPorOjo.od,
       tipo_cristal_oi: cristalPorOjo.oi,
@@ -685,7 +723,9 @@ const EditOrden = ({
       Swal.fire({
         icon: 'error',
         title: 'Error',
-        text: 'Hubo un problema al actualizar la receta. Por favor, intenta de nuevo',
+        text: (error?.respuesta === false && error?.mensaje && error.mensaje !== 'Errores de validación')
+          ? error.mensaje
+          : 'Hubo un problema al actualizar la receta. Por favor, intenta de nuevo',
       });
     }
   };
@@ -736,7 +776,7 @@ const EditOrden = ({
                     className="col-lg-12 layout-spacing"
                     id="flFormsGrid"
                   >
-                    <div className="statbox widget box box-shadow">
+                    <div className="statbox widget box box-shadow" style={{ position: 'relative', overflow: 'hidden' }}>
                       <div className="widget-header">
                         <div className="widget-content widget-content-area" >
 
@@ -759,6 +799,57 @@ const EditOrden = ({
                               return (
                                 <Form
                                 >
+                                  {values.es_cortesia && (
+                                    <div
+                                      style={{
+                                        position: 'absolute',
+                                        top: '22px',
+                                        right: '-48px',
+                                        width: '180px',
+                                        transform: 'rotate(45deg)',
+                                        background: 'linear-gradient(135deg, #16a34a, #22c55e)',
+                                        color: '#fff',
+                                        textAlign: 'center',
+                                        fontWeight: 800,
+                                        fontSize: '14px',
+                                        letterSpacing: '2px',
+                                        padding: '6px 0',
+                                        boxShadow: '0 3px 8px rgba(0,0,0,0.25)',
+                                        zIndex: 20,
+                                        pointerEvents: 'none',
+                                      }}
+                                    >
+                                      GRATIS
+                                    </div>
+                                  )}
+                                  <div className="form-row align-items-end" style={{ marginBottom: '1rem' }}>
+                                    <div className="col-md-3">
+                                      <Checkbox
+                                        checked={!!values.es_cortesia}
+                                        onChange={(e) => {
+                                          setFieldValue('es_cortesia', e.target.checked);
+                                          if (!e.target.checked) setFieldValue('id_orden_relacionada', null);
+                                        }}
+                                      >
+                                        <b>Orden de cortesía</b>
+                                      </Checkbox>
+                                    </div>
+                                    {values.es_cortesia && (
+                                      <div className="col-md-6">
+                                        <h4>Orden relacionada (opcional)</h4>
+                                        <OrdenRelacionadaSelect
+                                          value={values.id_orden_relacionada}
+                                          excluirId={orderId}
+                                          onChange={(v) => setFieldValue('id_orden_relacionada', v)}
+                                        />
+                                        <ErrorMessage
+                                          name="id_orden_relacionada"
+                                          component="div"
+                                          style={{ color: "red", fontSize: "12px" }}
+                                        />
+                                      </div>
+                                    )}
+                                  </div>
                                   {(cotizacionRefrescada || loadingCotizacion) && (
                                     <CotizacionInterfuerzaResumen
                                       loading={loadingCotizacion}
@@ -809,7 +900,7 @@ const EditOrden = ({
                                     </div>
 
                                     <div className="col-md-2">
-                                      <h4>Nro. Cotización*</h4>
+                                      <h4>Nro. Cotización{values.es_cortesia ? '' : '*'}</h4>
                                       <Field name="nro_cotizacion">
                                         {({ field }) => (
                                           <input

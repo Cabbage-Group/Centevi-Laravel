@@ -323,6 +323,7 @@ Route::post('/api/ordenes', [OrdenesApiController::class, 'createOrdenes']);
 Route::post('/api/verOrdenes', [OrdenesApiController::class, 'ordenes']);
 
 Route::put('/api/ordenes/{id}', [OrdenesApiController::class, 'updateOrden']);
+Route::get('/api/ordenes-cortesia/buscar', [OrdenesApiController::class, 'buscarOrdenesRelacionables']);
 Route::get('/api/ordenes/{id}/validar-anticipos', [OrdenesApiController::class, 'validarAnticipos']);
 Route::get('/api/ordenes-abonadas/con-anticipos', [OrdenesApiController::class, 'ordenesAbonadasConAnticipos']);
 Route::post('/api/ordenes-abonadas/verificar-lote', [OrdenesApiController::class, 'verificarPagosAnticiposLote']);

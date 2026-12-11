@@ -728,6 +728,44 @@ class OrdenesApiController extends Controller
     ], 200);
   }
 
+  public function buscarOrdenesRelacionables(Request $request)
+  {
+    $q = trim((string) $request->query('q', ''));
+
+    $query = Ordenes::query()
+      ->leftJoin('pacientes', 'pacientes.id_paciente', '=', 'ordenes.id_paciente')
+      ->select(
+        'ordenes.id_orden',
+        'ordenes.nro_orden_id',
+        'ordenes.nro_cotizacion',
+        'ordenes.created_at',
+        DB::raw("CONCAT(COALESCE(pacientes.nombres,''), ' ', COALESCE(pacientes.apellidos,'')) as paciente")
+      )
+      ->where(function ($w) {
+        $w->whereNull('ordenes.es_cortesia')->orWhere('ordenes.es_cortesia', 0);
+      });
+
+    if ($request->filled('excluir')) {
+      $query->where('ordenes.id_orden', '!=', (int) $request->query('excluir'));
+    }
+
+    if ($request->filled('id')) {
+      $query->where('ordenes.id_orden', (int) $request->query('id'));
+    } elseif ($q !== '') {
+      $like = "%{$q}%";
+      $query->where(function ($w) use ($like) {
+        $w->where('ordenes.nro_orden_id', 'like', $like)
+          ->orWhere('ordenes.nro_cotizacion', 'like', $like)
+          ->orWhere(DB::raw("CONCAT(COALESCE(pacientes.nombres,''), ' ', COALESCE(pacientes.apellidos,''))"), 'like', $like);
+      });
+    }
+
+    return response()->json([
+      'respuesta' => true,
+      'data' => $query->orderByDesc('ordenes.id_orden')->limit(10)->get(),
+    ]);
+  }
+
   public function createOrdenes(Request $request)
   {
     $validator = Validator::make($request->all(), [
@@ -736,7 +774,9 @@ class OrdenesApiController extends Controller
       'id_sucursal' => 'nullable|integer',
       'tipo_lente' => 'required|string|in:aro,contacto,onefit,onefitmed',
 
-      'nro_cotizacion' => 'required|string|max:100',
+      'es_cortesia' => 'nullable|boolean',
+      'id_orden_relacionada' => 'nullable|integer|exists:ordenes,id_orden',
+      'nro_cotizacion' => 'required_unless:es_cortesia,1,true|nullable|string|max:100',
       'cotizacion_estado' => 'nullable|string|max:100',
       'cotizacion_fecha' => 'nullable|string|max:50',
       'cotizacion_subtotal' => 'nullable|numeric',
@@ -818,9 +858,19 @@ class OrdenesApiController extends Controller
       ], 400);
     }
 
-    $nroCotizacion = trim($request->input('nro_cotizacion'));
+    $esCortesia = $request->boolean('es_cortesia');
+    $nroCotizacion = trim((string) $request->input('nro_cotizacion', ''));
 
-    $ordenConCotizacion = Ordenes::where('nro_cotizacion', $nroCotizacion)->first();
+    if ($esCortesia && $nroCotizacion !== '' && (float) $request->input('cotizacion_total', 0) > 0) {
+      return response()->json([
+        'respuesta' => false,
+        'mensaje' => 'Una orden de cortesía solo puede tener una cotización con monto 0.00.',
+      ], 422);
+    }
+
+    $ordenConCotizacion = $nroCotizacion !== ''
+      ? Ordenes::where('nro_cotizacion', $nroCotizacion)->first()
+      : null;
 
     if ($ordenConCotizacion) {
       return response()->json([
@@ -925,7 +975,8 @@ class OrdenesApiController extends Controller
         'edg_od' => '',
         'edg_oi' => '',
 
-        'pagado' => 2,
+        // Cortesía (0) solo para órdenes creadas como cortesía
+        'pagado' => $esCortesia ? 0 : 2,
 
         // Estos valores NO vienen del frontend
         'lente_contacto' => $lenteContacto,
@@ -961,6 +1012,9 @@ class OrdenesApiController extends Controller
           'lente_escleral_onefit' => $lenteEscleralOnefit,
           'lente_escleral_onefit_med' => $lenteEscleralOnefitMed,
           'cotizacion_total_inicial' => $request->input('cotizacion_total'),
+          'es_cortesia' => $esCortesia ? 1 : 0,
+          'id_orden_relacionada' => $esCortesia ? $request->input('id_orden_relacionada') : null,
+          'nro_cotizacion' => $nroCotizacion !== '' ? $nroCotizacion : 0,
         ]
       );
 
@@ -1227,6 +1281,11 @@ class OrdenesApiController extends Controller
       'id_sucursal' => 'nullable|integer',
       'nro_factura' => 'nullable|string|max:144',
       'elaborado_por' => 'nullable|integer',
+      'es_cortesia' => 'nullable|boolean',
+      'id_orden_relacionada' => 'nullable|integer|exists:ordenes,id_orden|not_in:' . $orden->id_orden,
+      // "sometimes": las actualizaciones parciales (ej. solo { pagado }) no envían nro_cotizacion
+      'nro_cotizacion' => 'sometimes|required_unless:es_cortesia,1,true|nullable|string|max:100',
+      'cotizacion_total_validar' => 'nullable|numeric',
 
       'esfera_od' => 'nullable|string|max:255',
       'esfera_oi' => 'nullable|string|max:255',
@@ -1324,6 +1383,58 @@ class OrdenesApiController extends Controller
         'mensaje' => 'Errores de validación',
         'data' => $validator->errors(),
       ], 400);
+    }
+
+    $esCortesiaUpd = $request->has('es_cortesia') ? $request->boolean('es_cortesia') : (bool) $orden->es_cortesia;
+    $nroCotizacionUpd = trim((string) $request->input('nro_cotizacion', $orden->nro_cotizacion));
+    if ($nroCotizacionUpd === '0') $nroCotizacionUpd = '';
+
+    if ($esCortesiaUpd && $nroCotizacionUpd !== '') {
+      $totalValidar = $request->filled('cotizacion_total_validar')
+        ? (float) $request->input('cotizacion_total_validar')
+        : (float) $orden->cotizacion_total;
+      if ($totalValidar > 0) {
+        return response()->json([
+          'respuesta' => false,
+          'mensaje' => 'Una orden de cortesía solo puede tener una cotización con monto 0.00.',
+        ], 422);
+      }
+    }
+
+    // El estado de pago "Cortesía" (0) solo se permite en órdenes de cortesía
+    if ($request->has('pagado') && (int) $request->input('pagado') === 0 && !$esCortesiaUpd) {
+      return response()->json([
+        'respuesta' => false,
+        'mensaje' => 'Solo las órdenes creadas como cortesía pueden quedar en estado Cortesía.',
+      ], 422);
+    }
+
+    // Pasar a pagado (1): si la orden tiene anticipos aplicados, todos deben estar CLOSED en Interfuerza.
+    // Se valida aquí para que aplique venga de donde venga el cambio (no solo el botón de /ordenes).
+    if ($request->has('pagado') && (int) $request->input('pagado') === 1 && (int) $orden->pagado !== 1) {
+      try {
+        $noCerrados = app(AnticiposSyncService::class)->anticiposNoCerradosDeOrden((int) $orden->id_orden);
+      } catch (\Throwable $e) {
+        Log::error('Error verificando anticipos al pasar la orden a pagado', ['id_orden' => $orden->id_orden, 'error' => $e->getMessage()]);
+        return response()->json([
+          'respuesta' => false,
+          'mensaje' => 'No se pudo verificar el estado de los anticipos en Interfuerza. Intente nuevamente.',
+        ], 502);
+      }
+
+      if ($noCerrados->isNotEmpty()) {
+        return response()->json([
+          'respuesta' => false,
+          'mensaje' => $noCerrados->count() === 1
+            ? 'No se puede pasar a pagado: hay 1 anticipo que no está en CLOSED.'
+            : "No se puede pasar a pagado: hay {$noCerrados->count()} anticipos que no están en CLOSED.",
+          'pendientes' => $noCerrados->map(fn($a) => [
+            'referencia' => $a->referencia,
+            'monto' => $a->monto,
+            'estado' => $a->estado,
+          ])->values(),
+        ], 422);
+      }
     }
 
     try {
@@ -1424,6 +1535,19 @@ class OrdenesApiController extends Controller
         'pagado',
       ]);
       $data['codigo_cristal'] = $codigoCristal;
+      if ($request->has('nro_cotizacion')) {
+        $data['nro_cotizacion'] = $nroCotizacionUpd !== '' ? $nroCotizacionUpd : 0;
+      }
+      if ($request->has('es_cortesia')) {
+        $data['es_cortesia'] = $esCortesiaUpd ? 1 : 0;
+        $data['id_orden_relacionada'] = $esCortesiaUpd ? $request->input('id_orden_relacionada') : null;
+        // Mantener el estado de pago coherente con el flag de cortesía
+        if ($esCortesiaUpd && !(bool) $orden->es_cortesia) {
+          $data['pagado'] = 0;
+        } elseif (!$esCortesiaUpd && (int) ($data['pagado'] ?? $orden->pagado) === 0) {
+          $data['pagado'] = 2;
+        }
+      }
       $orden->update($data);
 
       DB::commit();

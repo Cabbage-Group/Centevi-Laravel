@@ -284,7 +284,7 @@ const TableOrdenesCorrecciones = (
     });
   };
 
-  const handlePagoToggle = async (id_orden, estadoActual) => {
+  const handlePagoToggle = async (id_orden, estadoActual, esCortesia = false) => {
     const estado = parseInt(estadoActual);
     let nuevoEstado;
     if (estado === 0) {
@@ -292,7 +292,8 @@ const TableOrdenesCorrecciones = (
     } else if (estado === 2) {
       nuevoEstado = 1;
     } else {
-      nuevoEstado = 0;
+      // Solo las órdenes creadas como cortesía pueden volver a "Cortesía"
+      nuevoEstado = esCortesia ? 0 : 2;
     }
 
     // De abonado a pagado: validar anticipos antes de llamar a cualquier otra api
@@ -583,7 +584,7 @@ const TableOrdenesCorrecciones = (
     }
   }
 
-  const confirmPagoToggle = (id_orden, pagado, nro_orden) => {
+  const confirmPagoToggle = (id_orden, pagado, esCortesia = false) => {
     Swal.fire({
       title: 'Confirmación',
       text: "¿Está seguro de cambiar el estado de la orden?",
@@ -595,7 +596,7 @@ const TableOrdenesCorrecciones = (
       cancelButtonText: 'Cancelar'
     }).then((result) => {
       if (result.isConfirmed) {
-        handlePagoToggle(id_orden, pagado, nro_orden)
+        handlePagoToggle(id_orden, pagado, esCortesia)
       }
     });
   };
@@ -707,14 +708,14 @@ const TableOrdenesCorrecciones = (
                             : 'btn-danger'
                           }`}
                         // onClick={() => handlePagoToggle(orden.id_orden, parseInt(orden.pagado))}
-                        onClick={() => confirmPagoToggle(orden.id_orden, parseInt(orden.pagado))}
+                        onClick={() => confirmPagoToggle(orden.id_orden, parseInt(orden.pagado), parseInt(orden.es_cortesia) === 1)}
                         style={{ minWidth: '70px', height: '25px', borderRadius: '4px', cursor: 'pointer', width: '80px' }}
                       >
                         {parseInt(orden.pagado) === 1
                           ? 'pagado'
                           : parseInt(orden.pagado) === 2
                             ? 'abonado'
-                            : 'Cortesia'}
+                            : 'Cortesía'}
                       </div>
                     </td>
                     <td onClick={() => console.log(orden)} >{orden?.created_at}</td>

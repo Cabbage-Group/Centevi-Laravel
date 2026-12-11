@@ -50,8 +50,20 @@ const ClientePacienteSelect = ({
   mostrarCliente = true,
   className = 'form-group col-md-4',
 }) => {
-  const opcionesClientes = useMemo(() => options.filter(esCliente), [options]);
-  const opcionesPacientes = useMemo(() => options.filter(esPaciente), [options]);
+  // Garantiza que el valor seleccionado tenga su opción (si no, antd muestra el id crudo)
+  const conSeleccionado = (filtradas, valor) => {
+    if (!valor || filtradas.some((o) => o.value === valor)) return filtradas;
+    const opcion = options.find((o) => Number(o.value) === Number(valor));
+    return opcion ? [opcion, ...filtradas] : filtradas;
+  };
+  const opcionesClientes = useMemo(
+    () => conSeleccionado(options.filter(esCliente), cliente),
+    [options, cliente]
+  );
+  const opcionesPacientes = useMemo(
+    () => conSeleccionado(options.filter(esPaciente), paciente),
+    [options, paciente]
+  );
   const hayOpciones = options.length > 0;
 
   // Sin cliente: solo el selector de pacientes, del mismo tamaño que el de sucursal
@@ -63,7 +75,7 @@ const ClientePacienteSelect = ({
           id="pacientes"
           size="large"
           showSearch
-          value={hayOpciones ? paciente || undefined : undefined}
+          value={hayOpciones && paciente ? Number(paciente) : undefined}
           onChange={onPacienteChange}
           placeholder="Seleccione el paciente"
           loading={loading}
@@ -84,7 +96,7 @@ const ClientePacienteSelect = ({
         id="clientes"
         size="small"
         showSearch
-        value={hayOpciones ? cliente || undefined : undefined}
+        value={hayOpciones && cliente ? Number(cliente) : undefined}
         onChange={onClienteChange}
         placeholder="Seleccione el cliente"
         loading={loading}
@@ -100,7 +112,7 @@ const ClientePacienteSelect = ({
         id="pacientes"
         size="small"
         showSearch
-        value={hayOpciones ? paciente || undefined : undefined}
+        value={hayOpciones && paciente ? Number(paciente) : undefined}
         onChange={onPacienteChange}
         placeholder="Seleccione el paciente"
         loading={loading}

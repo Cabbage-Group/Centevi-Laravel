@@ -35,6 +35,8 @@ class Ordenes extends Model
     'nro_orden_id',
     'codigo_cristal',
     'nro_cotizacion',
+    'es_cortesia',
+    'id_orden_relacionada',
     'cotizacion_estado',
     'cotizacion_fecha',
     'cotizacion_subtotal',

@@ -125,11 +125,13 @@ const pacientesSlice = createSlice({
 
         state.pacientes_options_selecteds = action.payload.data.map(
           ({ id_paciente, nro_cedula, nombres, apellidos, ...rest }) =>
-            id_paciente && nombres && apellidos && nro_cedula
+            id_paciente
               ? {
                 value: id_paciente,
-                label: `Numero Cedula: ${nro_cedula} || Nombres: ${nombres} ${apellidos}`,
+                label: `Numero Cedula: ${nro_cedula || 'S/C'} || Nombres: ${[nombres, apellidos].filter(Boolean).join(' ') || `#${id_paciente}`}`,
                 nro_cedula,
+                nombres,
+                apellidos,
                 ...rest,
               }
               : { ...rest }
